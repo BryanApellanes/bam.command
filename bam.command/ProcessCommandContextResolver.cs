@@ -47,6 +47,12 @@
 
             foreach(DirectoryInfo directoryInfo in SearchDirectories)
             {
+                // A search directory that doesn't exist (a project with no .bam/tools, say) has no tools; it isn't an error.
+                if (!directoryInfo.Exists)
+                {
+                    continue;
+                }
+
                 foreach(FileInfo file in directoryInfo.GetFiles())
                 {
                     if (IsValidCommand(file.FullName))
@@ -56,7 +62,12 @@
                         {
                             contextName = contextName.TruncateFront(bamPrefix.Length);
                         }
-                        commandContexts.Add(contextName, new ProcessCommandContext(file, this.CommandRunner));
+                        // Directories are searched in order, so the first tool with a name wins (./.bam/tools before
+                        // the toolkit); a second file with the same name is skipped rather than failing the whole load.
+                        if (!commandContexts.ContainsKey(contextName))
+                        {
+                            commandContexts.Add(contextName, new ProcessCommandContext(file, this.CommandRunner));
+                        }
                     }
                 }
             }

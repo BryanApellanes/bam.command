@@ -2,79 +2,70 @@
 
 namespace Bam.Command
 {
-    /// <summary>
-    /// Represents the result of executing an external process command, wrapping a <see cref="ProcessOutput"/>
-    /// and exposing its standard output, error, and exit code through the <see cref="IBrokeredCommandRunResult"/> interface.
-    /// </summary>
+    /// <summary>The result of running a tool executable.</summary>
     public class ProcessCommandExecutionResult : IBrokeredCommandRunResult
     {
-        /// <summary>
-        /// Initializes a new instance with the specified process output.
-        /// </summary>
-        /// <param name="processOutput">The output captured from the executed process.</param>
-        public ProcessCommandExecutionResult(ProcessOutput processOutput)
+        private readonly string[] _arguments;
+
+        /// <summary>Creates the result.</summary>
+        /// <param name="processOutput">The tool's output, error output and exit code.</param>
+        /// <param name="exePath">The executable that ran.</param>
+        /// <param name="arguments">The arguments it was given, one entry each, as passed.</param>
+        public ProcessCommandExecutionResult(ProcessOutput processOutput, string exePath, string[] arguments)
         {
             this.ProcessOutput = processOutput;
-
+            this.CommandName = exePath;
+            _arguments = arguments ?? Array.Empty<string>();
         }
 
-        /// <summary>
-        /// Gets or sets the captured process output.
-        /// </summary>
+        /// <summary>Gets or sets the tool's output, error output and exit code.</summary>
         public ProcessOutput ProcessOutput { get; set; }
 
-        /// <summary>
-        /// Gets the standard error output from the process as the result message.
-        /// </summary>
+        /// <summary>Gets the tool's error output.</summary>
         public string Message
         {
             get
             {
-                return ProcessOutput.StandardError.ToString();
+                return ProcessOutput.StandardError;
             }
         }
 
-        /// <summary>
-        /// Gets a value indicating whether the process exited with code 0 (success).
-        /// </summary>
+        /// <summary>Gets whether the tool exited with 0 and didn't time out.</summary>
         public bool Success
         {
             get
             {
-                return this.ProcessOutput.Process.ExitCode == 0;
+                return this.ProcessOutput.ExitCode == 0 && !this.ProcessOutput.TimedOut;
             }
         }
 
-        /// <summary>
-        /// Gets the standard output from the process as the result value.
-        /// </summary>
+        /// <summary>Gets the tool's exit code.</summary>
+        public int ExitCode
+        {
+            get
+            {
+                return this.ProcessOutput.ExitCode;
+            }
+        }
+
+        /// <summary>Gets the tool's standard output.</summary>
         public object Result
         {
             get
             {
-                return this.ProcessOutput.StandardOutput.ToString();
+                return this.ProcessOutput.StandardOutput;
             }
         }
 
-        /// <summary>
-        /// Gets the command name, derived from the process start info file name.
-        /// </summary>
-        public string CommandName
-        {
-            get
-            {
-                return this.ProcessOutput.Process.StartInfo.FileName;
-            }
-        }
+        /// <summary>Gets the executable that ran.</summary>
+        public string CommandName { get; }
 
-        /// <summary>
-        /// Gets the arguments, parsed from the process start info arguments string by splitting on spaces.
-        /// </summary>
+        /// <summary>Gets the arguments the tool was given, one entry each, exactly as passed.</summary>
         public string[] Arguments
         {
             get
             {
-                return this.ProcessOutput.Process.StartInfo.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return (string[])_arguments.Clone();
             }
         }
     }
