@@ -52,7 +52,7 @@ namespace Bam.Command
         /// <summary>Gets whether the tool exited with 0 and didn't time out.</summary>
         public bool Success => ExitCode == 0 && !TimedOut;
 
-        /// <summary>Gets the tool's exit code; -1 when it timed out.</summary>
+        /// <summary>Gets the tool's exit code; <see cref="ProcessCommandRunner.TimedOutExitCode"/> when it was stopped at its timeout.</summary>
         public int ExitCode { get; }
 
         /// <summary>Gets whether the tool was stopped for running past its timeout.</summary>

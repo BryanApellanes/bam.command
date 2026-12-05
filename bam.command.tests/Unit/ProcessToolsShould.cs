@@ -150,7 +150,7 @@ public class ProcessToolsShould
                     {
                         gone = false;
                     }
-                    return new TimeoutOutcome(result.Success, result.TimedOut, watch.Elapsed, gone, new ProcessCommandRunner().TimeoutMilliseconds);
+                    return new TimeoutOutcome(result.Success, result.TimedOut, result.ExitCode, watch.Elapsed, gone, new ProcessCommandRunner().TimeoutMilliseconds);
                 }
                 finally
                 {
@@ -160,10 +160,76 @@ public class ProcessToolsShould
             .TheTest
             .ShouldPass<TimeoutOutcome>((because, outcome) =>
             {
-                because.ItsTrue("it's reported as timed out", !outcome.Success && outcome.TimedOut);
+                because.ItsTrue($"it's reported as timed out, with exit code 124 ({outcome.ExitCode})", !outcome.Success && outcome.TimedOut && outcome.ExitCode == ProcessCommandRunner.TimedOutExitCode);
                 because.ItsTrue($"soon after the timeout ({outcome.Elapsed.TotalMilliseconds:0} ms)", outcome.Elapsed < TimeSpan.FromSeconds(15));
                 because.ItsTrue("and the tool is no longer running", outcome.Gone);
                 because.ItsTrue("a runner has no timeout unless given one", outcome.DefaultTimeout == Timeout.Infinite);
+            })
+            .SoBeHappy()
+            .UnlessItFailed();
+    }
+
+    [UnitTest]
+    public void KeepBamAliveThroughCtrlCWhileAToolRuns()
+    {
+        When.A<ProcessCommandRunner>("runs a tool that sleeps, and (on Linux) has bam sent SIGINT meanwhile",
+            () => new ProcessCommandRunner(),
+            runner =>
+            {
+                string root = TempRoot();
+                try
+                {
+                    Directory.CreateDirectory(root);
+                    string pidFile = Path.Combine(root, "pid");
+                    Task<IBrokeredCommandRunResult> running = Task.Run(() => runner.Run(ToolCommand(), new[] { "sleepy", EchoTool.SleepFlag, "1500", pidFile }));
+                    bool held = SpinUntil(() => runner.IsHoldingCancelKey, TimeSpan.FromSeconds(20));
+                    running.GetAwaiter().GetResult();
+                    bool released = !runner.IsHoldingCancelKey;
+
+                    ProcessCommandRunner capture = new ProcessCommandRunner { PassThrough = false };
+                    Task<IBrokeredCommandRunResult> captured = Task.Run(() => capture.Run(ToolCommand(), new[] { "sleepy", EchoTool.SleepFlag, "500", Path.Combine(root, "pid2") }));
+                    bool heldInCapture = SpinUntil(() => capture.IsHoldingCancelKey, TimeSpan.FromMilliseconds(400));
+                    captured.GetAwaiter().GetResult();
+
+                    // A real SIGINT to bam, on Linux, where it can be sent to one process. Windows has no way to send
+                    // Ctrl+C to a single other console process, so there the handler's lifetime above is what's checked.
+                    bool signalChecked = false;
+                    int signalledExit = -1;
+                    bool survived = false;
+                    if (OperatingSystem.IsLinux())
+                    {
+                        signalChecked = true;
+                        string bamPid = Path.Combine(root, "bam-tool-pid");
+                        using (Process bam = StartBam("echo", EchoTool.SleepFlag, "3000", bamPid))
+                        {
+                            if (SpinUntil(() => File.Exists(bamPid), TimeSpan.FromSeconds(20)))
+                            {
+                                using (Process kill = Process.Start("kill", new[] { "-INT", bam.Id.ToString() })!)
+                                {
+                                    kill.WaitForExit();
+                                }
+                                survived = !bam.WaitForExit(500);
+                            }
+                            bam.WaitForExit(60000);
+                            signalledExit = bam.HasExited ? bam.ExitCode : -1;
+                        }
+                    }
+
+                    return new CancelKeyOutcome(held, released, heldInCapture, signalChecked, signalledExit, survived);
+                }
+                finally
+                {
+                    DeleteRoot(root);
+                }
+            })
+            .TheTest
+            .ShouldPass<CancelKeyOutcome>((because, outcome) =>
+            {
+                because.ItsTrue("bam holds Ctrl+C while a passed-through tool runs", outcome.HeldWhileRunning);
+                because.ItsTrue("and lets go when it ends", outcome.ReleasedAfter);
+                because.ItsTrue("a captured run doesn't hold it", !outcome.HeldInCaptureMode);
+                because.ItsTrue($"on Linux, SIGINT leaves bam running and it exits with the tool's code ({outcome.SignalledExit})",
+                    !outcome.SignalChecked || (outcome.SignalledSurvived && outcome.SignalledExit == 0));
             })
             .SoBeHappy()
             .UnlessItFailed();
@@ -315,6 +381,32 @@ public class ProcessToolsShould
         return path;
     }
 
+    private static bool SpinUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        Stopwatch watch = Stopwatch.StartNew();
+        while (watch.Elapsed < timeout)
+        {
+            if (condition())
+            {
+                return true;
+            }
+            Thread.Sleep(20);
+        }
+        return condition();
+    }
+
+    // Starts the test executable playing bam, with its output discarded.
+    private static Process StartBam(params string[] arguments)
+    {
+        ProcessStartInfo startInfo = new ProcessStartInfo(EchoTool.ToolPath) { UseShellExecute = false, CreateNoWindow = true };
+        startInfo.ArgumentList.Add(EchoTool.BamFlag);
+        foreach (string argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+        return Process.Start(startInfo)!;
+    }
+
     // Starts the test executable playing bam, with its output captured and, when given, a line typed on its input.
     private static BamRun RunBam(string? typed, params string[] arguments)
     {
@@ -356,7 +448,8 @@ public class ProcessToolsShould
     private sealed record ExitOutcome(bool FailedSuccess, int FailedExitCode, bool BareSuccess, int BareArguments, int ContextOnly, int Null);
     private sealed record BamOutcome(int PrintedExit, string PrintedOutput, int FailedExit, string FailedOutput, int PromptedExit, string PromptedOutput);
     private sealed record StartOutcome(bool Success, int ExitCode, string Message, string Path, int BamExit, string BamMessage);
-    private sealed record TimeoutOutcome(bool Success, bool TimedOut, TimeSpan Elapsed, bool Gone, int DefaultTimeout);
+    private sealed record TimeoutOutcome(bool Success, bool TimedOut, int ExitCode, TimeSpan Elapsed, bool Gone, int DefaultTimeout);
+    private sealed record CancelKeyOutcome(bool HeldWhileRunning, bool ReleasedAfter, bool HeldInCaptureMode, bool SignalChecked, int SignalledExit, bool SignalledSurvived);
     private sealed record ListOutcome(string Contexts, string Selector, string ExePath, string ExpectedExePath, int FromMissingOnly);
     private sealed record PublishOutcome(string Contexts, string ExePath, string ExpectedExePath);
     private sealed record InitializerOutcome(int Count, string Name, string ExePath, bool RefusesNull);
