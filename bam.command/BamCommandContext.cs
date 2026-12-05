@@ -53,15 +53,51 @@ namespace Bam.Command
         public static void Main(string[] args)
         {
             ICommandBroker broker = Current.ServiceRegistry.Get<ICommandBroker>();
+            BamConsoleContext.Exit(Run(broker, args));
+        }
+
+        /// <summary>
+        /// Brokers the arguments, runs the resolved command, prints what failed if anything did, and returns the exit code
+        /// to end with (see <see cref="GetExitCode"/>).
+        /// </summary>
+        /// <param name="broker">The broker.</param>
+        /// <param name="args">The command-line arguments.</param>
+        /// <returns>The exit code.</returns>
+        public static int Run(ICommandBroker broker, string[] args)
+        {
             IBrokeredCommandResult command = broker.BrokerCommand(args);
-            int exitCode = 0;
             if (!command.Success)
             {
-                Message.PrintLine(GetFailureMessage(command, args), ConsoleColor.Magenta);
-                exitCode = 1;
+                // A tool that shared the console has already shown its own error; there is nothing to add unless it
+                // couldn't start or was stopped.
+                bool toolReported = command.RunResult is IExitCodeRunResult && string.IsNullOrEmpty(command.RunResult.Message);
+                if (!toolReported)
+                {
+                    Message.PrintLine(GetFailureMessage(command, args), ConsoleColor.Magenta);
+                }
             }
 
-            BamConsoleContext.Exit(exitCode);
+            return GetExitCode(command);
+        }
+
+        /// <summary>
+        /// Gets the exit code for a brokered command: 0 on success; a tool's own exit code when it failed with one; else 1.
+        /// </summary>
+        /// <param name="command">The brokered command result.</param>
+        /// <returns>The exit code.</returns>
+        public static int GetExitCode(IBrokeredCommandResult command)
+        {
+            if (command?.Success == true)
+            {
+                return 0;
+            }
+
+            if (command?.RunResult is IExitCodeRunResult withCode && withCode.ExitCode != 0)
+            {
+                return withCode.ExitCode;
+            }
+
+            return 1;
         }
 
         /// <summary>
