@@ -2,80 +2,72 @@
 
 namespace Bam.Command
 {
-    /// <summary>
-    /// Represents the result of executing an external process command, wrapping a <see cref="ProcessOutput"/>
-    /// and exposing its standard output, error, and exit code through the <see cref="IBrokeredCommandRunResult"/> interface.
-    /// </summary>
-    public class ProcessCommandExecutionResult : IBrokeredCommandRunResult
+    /// <summary>The result of running a tool executable.</summary>
+    public class ProcessCommandExecutionResult : IExitCodeRunResult
     {
-        /// <summary>
-        /// Initializes a new instance with the specified process output.
-        /// </summary>
-        /// <param name="processOutput">The output captured from the executed process.</param>
-        public ProcessCommandExecutionResult(ProcessOutput processOutput)
-        {
-            this.ProcessOutput = processOutput;
+        /// <summary>The exit code reported for a tool that couldn't be started, as shells report "found but not executable".</summary>
+        public const int CouldNotStartExitCode = 126;
 
+        private readonly string[] _arguments;
+
+        /// <summary>Creates the result of a run whose output was captured.</summary>
+        /// <param name="processOutput">The tool's output, error output and exit code.</param>
+        /// <param name="exePath">The executable that ran.</param>
+        /// <param name="arguments">The arguments it was given, one entry each, as passed.</param>
+        public ProcessCommandExecutionResult(ProcessOutput processOutput, string exePath, string[] arguments)
+            : this(processOutput.ExitCode, processOutput.TimedOut, processOutput.StandardOutput, processOutput.StandardError, exePath, arguments)
+        {
         }
 
-        /// <summary>
-        /// Gets or sets the captured process output.
-        /// </summary>
-        public ProcessOutput ProcessOutput { get; set; }
-
-        /// <summary>
-        /// Gets the standard error output from the process as the result message.
-        /// </summary>
-        public string Message
+        /// <summary>Creates the result of a run.</summary>
+        /// <param name="exitCode">The tool's exit code.</param>
+        /// <param name="timedOut">Whether the tool was stopped for running past its timeout.</param>
+        /// <param name="standardOutput">What the tool wrote to standard output, when it was captured; else empty.</param>
+        /// <param name="message">What went wrong, or the tool's error output when it was captured; else empty.</param>
+        /// <param name="exePath">The executable that ran.</param>
+        /// <param name="arguments">The arguments it was given, one entry each, as passed.</param>
+        public ProcessCommandExecutionResult(int exitCode, bool timedOut, string? standardOutput, string? message, string exePath, string[] arguments)
         {
-            get
-            {
-                return ProcessOutput.StandardError.ToString();
-            }
+            ExitCode = exitCode;
+            TimedOut = timedOut;
+            StandardOutput = standardOutput ?? string.Empty;
+            Message = message ?? string.Empty;
+            CommandName = exePath;
+            _arguments = arguments ?? Array.Empty<string>();
         }
 
-        /// <summary>
-        /// Gets a value indicating whether the process exited with code 0 (success).
-        /// </summary>
-        public bool Success
+        /// <summary>Creates the result for a tool that couldn't be started.</summary>
+        /// <param name="exePath">The executable.</param>
+        /// <param name="arguments">The arguments it would have been given.</param>
+        /// <param name="error">Why it couldn't start, as the operating system said.</param>
+        /// <returns>A failed result naming the executable and the error.</returns>
+        public static ProcessCommandExecutionResult CouldNotStart(string exePath, string[] arguments, Exception error)
         {
-            get
-            {
-                return this.ProcessOutput.Process.ExitCode == 0;
-            }
+            return new ProcessCommandExecutionResult(CouldNotStartExitCode, false, string.Empty, $"Could not start {exePath}: {error.Message}", exePath, arguments);
         }
 
-        /// <summary>
-        /// Gets the standard output from the process as the result value.
-        /// </summary>
-        public object Result
-        {
-            get
-            {
-                return this.ProcessOutput.StandardOutput.ToString();
-            }
-        }
+        /// <summary>Gets what went wrong, or the tool's error output when it was captured.</summary>
+        public string Message { get; }
 
-        /// <summary>
-        /// Gets the command name, derived from the process start info file name.
-        /// </summary>
-        public string CommandName
-        {
-            get
-            {
-                return this.ProcessOutput.Process.StartInfo.FileName;
-            }
-        }
+        /// <summary>Gets whether the tool exited with 0 and didn't time out.</summary>
+        public bool Success => ExitCode == 0 && !TimedOut;
 
-        /// <summary>
-        /// Gets the arguments, parsed from the process start info arguments string by splitting on spaces.
-        /// </summary>
-        public string[] Arguments
-        {
-            get
-            {
-                return this.ProcessOutput.Process.StartInfo.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            }
-        }
+        /// <summary>Gets the tool's exit code; <see cref="ProcessCommandRunner.TimedOutExitCode"/> when it was stopped at its timeout.</summary>
+        public int ExitCode { get; }
+
+        /// <summary>Gets whether the tool was stopped for running past its timeout.</summary>
+        public bool TimedOut { get; }
+
+        /// <summary>Gets what the tool wrote to standard output when it was captured; empty when it went to the console.</summary>
+        public string StandardOutput { get; }
+
+        /// <summary>Gets the tool's standard output (see <see cref="StandardOutput"/>).</summary>
+        public object Result => StandardOutput;
+
+        /// <summary>Gets the executable that ran.</summary>
+        public string CommandName { get; }
+
+        /// <summary>Gets the arguments the tool was given, one entry each, exactly as passed.</summary>
+        public string[] Arguments => (string[])_arguments.Clone();
     }
 }
