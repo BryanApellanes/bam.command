@@ -36,53 +36,75 @@ namespace Bam.Command
         public abstract string FileExtension { get; }
 
         /// <summary>
-        /// Resolves command arguments for the specified method by parsing the raw arguments and
-        /// deserializing file content for complex types, or converting directly for numbers and strings.
+        /// Resolves command arguments for the specified method: each parameter takes the option of the same name
+        /// (case-insensitive), whatever order the options were typed in.  A parameter whose option wasn't given gets its
+        /// declared default, null when its type allows null, or its type's default otherwise.  Numbers and strings are
+        /// converted directly; other types are read from the file the option names.
         /// </summary>
         /// <param name="methodInfo">The method whose parameters define the expected argument types.</param>
         /// <param name="arguments">The raw command-line arguments to resolve.</param>
-        /// <returns>An array of resolved argument values matching the method's parameter list.</returns>
+        /// <returns>An array with one value for each of the method's parameters.</returns>
+        /// <exception cref="InvalidOperationException">An option names no parameter of the method.</exception>
         public object?[] GetCommandArguments(MethodInfo methodInfo, string[] arguments)
         {
             Args.ThrowIfNull(methodInfo, nameof(methodInfo));
             Args.ThrowIfNull(arguments, nameof(arguments));
 
             IParsedCommandArguments parsedCommandArguments = CommandArgumentParser.ParseCommandArguments(arguments);
-
             ParameterInfo[] parameters = methodInfo.GetParameters();
-            if(parsedCommandArguments != null && parameters.Length != parsedCommandArguments.Length)
+            if (parsedCommandArguments == null)
             {
-                throw new InvalidOperationException($"The method {methodInfo.Name} expects {parameters.Length} arguments but received {parsedCommandArguments.Keys.Length}");
+                return parameters.Select(Missing).ToArray();
             }
 
-            if(parsedCommandArguments != null)
+            string[] unknown = parsedCommandArguments.Keys
+                .Where(key => !parameters.Any(parameter => string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase)))
+                .ToArray();
+            if (unknown.Length > 0)
             {
-                object?[] results = new object?[parsedCommandArguments.Length];
-                int index = 0;
-                foreach (string key in parsedCommandArguments.Keys)
+                string expected = parameters.Length == 0 ? "it takes no options" : "it takes " + string.Join(", ", parameters.Select(parameter => "--" + parameter.Name));
+                throw new InvalidOperationException($"{methodInfo.Name} has no option {string.Join(", ", unknown.Select(key => "--" + key))}; {expected}.");
+            }
+
+            object?[] results = new object?[parameters.Length];
+            for (int index = 0; index < parameters.Length; index++)
+            {
+                ParameterInfo parameter = parameters[index];
+                string? key = parsedCommandArguments.Keys.FirstOrDefault(candidate => string.Equals(candidate, parameter.Name, StringComparison.OrdinalIgnoreCase));
+                if (key == null)
                 {
-                    ParameterInfo parameter = parameters[index];
-                    if (parameter.ParameterType.IsNumberType())
-                    {
-                        results[index] = Convert.ChangeType(parsedCommandArguments[key], parameter.ParameterType);
-
-                    }
-                    else if (parameter.ParameterType == typeof(string))
-                    {
-                        results[index] = parsedCommandArguments[key];
-                    }
-                    else
-                    {
-                        object? arg = GetMethodArgument(parsedCommandArguments, key, parameter);
-
-                        results[index] = arg;
-                    }
-
-                    index++;
+                    results[index] = Missing(parameter);
                 }
-                return results;
+                else if ((Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType).IsNumberType())
+                {
+                    results[index] = Convert.ChangeType(parsedCommandArguments[key], Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType, System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else if (parameter.ParameterType == typeof(string))
+                {
+                    results[index] = parsedCommandArguments[key];
+                }
+                else if (parameter.ParameterType == typeof(bool) || parameter.ParameterType == typeof(bool?))
+                {
+                    results[index] = bool.Parse(parsedCommandArguments[key]);
+                }
+                else
+                {
+                    results[index] = GetMethodArgument(parsedCommandArguments, key, parameter);
+                }
             }
-            return Array.Empty<object?>();
+
+            return results;
+        }
+
+        private static object? Missing(ParameterInfo parameter)
+        {
+            if (parameter.HasDefaultValue)
+            {
+                return parameter.DefaultValue;
+            }
+
+            Type type = parameter.ParameterType;
+            return type.IsValueType && Nullable.GetUnderlyingType(type) == null ? Activator.CreateInstance(type) : null;
         }
 
         /// <summary>
