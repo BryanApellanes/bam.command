@@ -92,8 +92,35 @@ namespace Bam.Command
                     Result = ex,
                     MenuItem = menuCommand.MenuItem,
                     Success = false,
-                    Exception = ex.GetInnerException()
+                    Exception = CommandException(ex)
                 }, menuCommand.MenuItem, arguments);
+            }
+        }
+
+        /// <summary>
+        /// The exception the command itself threw: the reflection wrapper and a single-item <see cref="AggregateException"/>
+        /// are removed, and nothing more.  An exception the command wrapped around a cause is reported as thrown, so its
+        /// own message is the one the person sees, not the cause's.
+        /// </summary>
+        /// <param name="exception">The exception caught while running the command.</param>
+        /// <returns>The exception to report.</returns>
+        private static Exception CommandException(Exception exception)
+        {
+            Exception reported = exception;
+            while (true)
+            {
+                if (reported is TargetInvocationException { InnerException: Exception invoked })
+                {
+                    reported = invoked;
+                }
+                else if (reported is AggregateException aggregate && aggregate.InnerExceptions.Count == 1)
+                {
+                    reported = aggregate.InnerExceptions[0];
+                }
+                else
+                {
+                    return reported;
+                }
             }
         }
     }

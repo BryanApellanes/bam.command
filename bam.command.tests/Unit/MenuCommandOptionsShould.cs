@@ -185,6 +185,67 @@ namespace Bam
                 .UnlessItFailed();
         }
 
+        [UnitTest]
+        public void ReportTheCommandsOwnExceptionNotItsCause()
+        {
+            When.A<OptionsScenario>("reports the exception a command threw, not the cause it wrapped (bam.command#15)", (scenario) =>
+                {
+                    Dictionary<string, string> results = new Dictionary<string, string>
+                    {
+                        ["wrapped"] = RunMessage(nameof(Commands.Fails), "--kind=wrapped"),
+                        ["aggregate"] = RunMessage(nameof(Commands.Fails), "--kind=aggregate"),
+                        ["plain"] = RunMessage(nameof(Commands.Fails), "--kind=plain"),
+                        ["wrappedType"] = RunException(nameof(Commands.Fails), "--kind=wrapped")?.GetType().Name ?? "none",
+                        ["yaml"] = RunYaml("Count: abc\nOn: true\n"),
+                        ["yamlBool"] = RunYaml("Count: 1\nOn: maybe\n"),
+                        ["yamlGood"] = RunYaml("Count: 3\nOn: true\n")
+                    };
+                    return new MalformedOutcome(results);
+                })
+                .TheTest
+                .ShouldPass<MalformedOutcome>((because, outcome) =>
+                {
+                    because.ItsTrue($"an exception wrapping a cause is reported by its own message ({outcome.Results["wrapped"]})", outcome.Results["wrapped"] == "Couldn't reach the server.");
+                    because.ItsTrue($"a single-item AggregateException is unwrapped ({outcome.Results["aggregate"]})", outcome.Results["aggregate"] == "only one");
+                    because.ItsTrue($"the reflection wrapper is removed ({outcome.Results["plain"]})", outcome.Results["plain"] == "plain");
+                    because.ItsTrue($"and the exception reported is the command's own type ({outcome.Results["wrappedType"]})", outcome.Results["wrappedType"] == nameof(IOException));
+                    because.ItsTrue($"a bad number in a YAML config names the option, the file and why ({outcome.Results["yaml"]})", outcome.Results["yaml"].StartsWith("--config ", StringComparison.Ordinal) && outcome.Results["yaml"].Contains("typed.yaml", StringComparison.Ordinal) && outcome.Results["yaml"].Contains("'abc'", StringComparison.Ordinal));
+                    because.ItsTrue($"so does a bad bool ({outcome.Results["yamlBool"]})", outcome.Results["yamlBool"].Contains("maybe", StringComparison.Ordinal) && outcome.Results["yamlBool"].Contains("TypedConfig", StringComparison.Ordinal));
+                    because.ItsTrue($"a good YAML config binds ({outcome.Results["yamlGood"]})", outcome.Results["yamlGood"] == "ran count=3 on=True");
+                })
+                .SoBeHappy()
+                .UnlessItFailed();
+        }
+
+        private static Exception? RunException(string methodName, params string[] options)
+        {
+            string[] arguments = new string[] { "menu", "command" }.Concat(options).ToArray();
+            MethodInfo method = typeof(Commands).GetMethod(methodName)!;
+            JsonFileBrokeredCommandArgumentProvider provider = new JsonFileBrokeredCommandArgumentProvider(new CommandArgumentParser(), Path.GetTempPath());
+            MenuCommandRunner runner = new MenuCommandRunner(new ServiceRegistry(), provider);
+            return (runner.Run(new MenuCommand(new MenuItem(new Commands(), method, typeof(Attribute))), arguments) as MenuCommandRunResult)?.MenuItemRunResult?.Exception;
+        }
+
+        private static string RunYaml(string yaml)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "bam-command-tests", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "typed.yaml");
+            File.WriteAllText(path, yaml);
+            try
+            {
+                MethodInfo method = typeof(Commands).GetMethod(nameof(Commands.Configure))!;
+                YamlFileBrokeredCommandArgumentProvider provider = new YamlFileBrokeredCommandArgumentProvider(new CommandArgumentParser(), folder);
+                MenuCommandRunner runner = new MenuCommandRunner(new ServiceRegistry(), provider);
+                IBrokeredCommandRunResult result = runner.Run(new MenuCommand(new MenuItem(new Commands(), method, typeof(Attribute))), new[] { "menu", "command", "--config=" + path });
+                return result.Success ? "ran " + Commands.Last : result.Message;
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
         private static string RunMessage(string methodName, params string[] options)
         {
             string[] arguments = new string[] { "menu", "command" }.Concat(options).ToArray();
@@ -222,6 +283,13 @@ namespace Bam
         {
         }
 
+        public sealed class TypedConfig
+        {
+            public int Count { get; set; }
+
+            public bool On { get; set; }
+        }
+
         public enum Shade
         {
             Light,
@@ -251,6 +319,21 @@ namespace Bam
             }
 
             public static string Last { get; private set; } = string.Empty;
+
+            public void Configure(TypedConfig config)
+            {
+                Last = $"count={config.Count} on={config.On}";
+            }
+
+            public void Fails(string kind)
+            {
+                throw kind switch
+                {
+                    "wrapped" => new IOException("Couldn't reach the server.", new HttpRequestException("Received an invalid status line: 'HTTP/9 \u001b]0;owned\u0007 bad'.")),
+                    "aggregate" => new AggregateException(new InvalidOperationException("only one")),
+                    _ => new InvalidOperationException("plain")
+                };
+            }
 
             public void Switches(bool? on, double? amount)
             {
