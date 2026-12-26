@@ -38,13 +38,15 @@ namespace Bam.Command
         /// <summary>
         /// Resolves command arguments for the specified method: each parameter takes the option of the same name
         /// (case-insensitive), whatever order the options were typed in.  A parameter whose option wasn't given gets its
-        /// declared default, null when its type allows null, or its type's default otherwise.  Numbers and strings are
+        /// declared default, null when it's declared nullable (<c>T?</c>, <c>string?</c>), or false for a bool; any other
+        /// left-out parameter is required.  Numbers and strings are
         /// converted directly; other types are read from the file the option names.
         /// </summary>
         /// <param name="methodInfo">The method whose parameters define the expected argument types.</param>
         /// <param name="arguments">The raw command-line arguments to resolve.</param>
         /// <returns>An array with one value for each of the method's parameters.</returns>
-        /// <exception cref="InvalidOperationException">An option names no parameter of the method.</exception>
+        /// <exception cref="InvalidOperationException">An option names no parameter of the method, or a required one
+        /// (no declared default, not nullable, not a bool flag) was left out.</exception>
         public object?[] GetCommandArguments(MethodInfo methodInfo, string[] arguments)
         {
             Args.ThrowIfNull(methodInfo, nameof(methodInfo));
@@ -52,12 +54,8 @@ namespace Bam.Command
 
             IParsedCommandArguments parsedCommandArguments = CommandArgumentParser.ParseCommandArguments(arguments);
             ParameterInfo[] parameters = methodInfo.GetParameters();
-            if (parsedCommandArguments == null)
-            {
-                return parameters.Select(Missing).ToArray();
-            }
-
-            string[] unknown = parsedCommandArguments.Keys
+            string[] givenKeys = parsedCommandArguments?.Keys ?? Array.Empty<string>();
+            string[] unknown = givenKeys
                 .Where(key => !parameters.Any(parameter => string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase)))
                 .ToArray();
             if (unknown.Length > 0)
@@ -67,13 +65,21 @@ namespace Bam.Command
             }
 
             object?[] results = new object?[parameters.Length];
+            List<string> required = new List<string>();
             for (int index = 0; index < parameters.Length; index++)
             {
                 ParameterInfo parameter = parameters[index];
-                string? key = parsedCommandArguments.Keys.FirstOrDefault(candidate => string.Equals(candidate, parameter.Name, StringComparison.OrdinalIgnoreCase));
-                if (key == null)
+                string? key = givenKeys.FirstOrDefault(candidate => string.Equals(candidate, parameter.Name, StringComparison.OrdinalIgnoreCase));
+                if (key == null || parsedCommandArguments == null)
                 {
-                    results[index] = Missing(parameter);
+                    if (TryGetLeftOutValue(parameter, out object? value))
+                    {
+                        results[index] = value;
+                    }
+                    else
+                    {
+                        required.Add("--" + parameter.Name);
+                    }
                 }
                 else if ((Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType).IsNumberType())
                 {
@@ -93,18 +99,47 @@ namespace Bam.Command
                 }
             }
 
+            if (required.Count > 0)
+            {
+                throw new InvalidOperationException($"{methodInfo.Name} needs {string.Join(", ", required)}.");
+            }
+
             return results;
         }
 
-        private static object? Missing(ParameterInfo parameter)
+        // A left-out option is optional only when the signature says so: a declared default, a nullable type
+        // (T? or string?), or a bool flag (false).  Anything else is required.  The twin of this rule is
+        // bam.console's CommandLineArgumentsConsoleMethodParameterProvider; keep the two alike.
+        private static bool TryGetLeftOutValue(ParameterInfo parameter, out object? value)
         {
+            Type type = parameter.ParameterType;
+            Type? underlying = Nullable.GetUnderlyingType(type);
             if (parameter.HasDefaultValue)
             {
-                return parameter.DefaultValue;
+                value = parameter.DefaultValue;
+                Type target = underlying ?? type;
+                if (value != null && target.IsEnum && !target.IsInstanceOfType(value))
+                {
+                    // A nullable enum's declared default comes back as its underlying number.
+                    value = Enum.ToObject(target, value);
+                }
+
+                return true;
             }
 
-            Type type = parameter.ParameterType;
-            return type.IsValueType && Nullable.GetUnderlyingType(type) == null ? Activator.CreateInstance(type) : null;
+            value = null;
+            if (underlying != null)
+            {
+                return true;
+            }
+
+            if (type == typeof(bool))
+            {
+                value = false;
+                return true;
+            }
+
+            return !type.IsValueType && new NullabilityInfoContext().Create(parameter).WriteState == NullabilityState.Nullable;
         }
 
         /// <summary>

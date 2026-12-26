@@ -59,6 +59,7 @@ namespace Bam
                     because.ItsTrue("a missing bool is false", outcome.Defaults[1] is bool force && !force);
                     because.ItsTrue("a missing nullable is null", outcome.Defaults[2] is null);
                     because.ItsTrue("a declared default is used", (string?)outcome.Defaults[3] == "mcp:read");
+                    because.ItsTrue($"a nullable enum's declared default is the enum value ({outcome.Defaults[4]?.GetType().Name})", outcome.Defaults[4] is Shade shade && shade == Shade.Dark);
                     because.ItsTrue("a flag binds true", outcome.Flags[1] is bool set && set);
                     because.ItsTrue("a nullable number is converted", outcome.Flags[2] is int limit && limit == 2);
                 })
@@ -91,6 +92,37 @@ namespace Bam
                 .UnlessItFailed();
         }
 
+        [UnitTest]
+        public void RefuseACommandMissingARequiredOption()
+        {
+            When.A<OptionsScenario>("refuses a command whose required options are left out, naming them", (scenario) =>
+                {
+                    return new RequiredOutcome(Refusal(nameof(Commands.Call), "--server=https://x.test/mcp"), Refusal(nameof(Commands.Typed)), Refusal(nameof(Commands.Generate)));
+                })
+                .TheTest
+                .ShouldPass<RequiredOutcome>((because, outcome) =>
+                {
+                    because.ItsTrue($"a left-out non-nullable string is required ({outcome.Tool})", outcome.Tool == "Call needs --tool.");
+                    because.ItsTrue($"a left-out int is required ({outcome.Count})", outcome.Count == "Typed needs --count.");
+                    because.ItsTrue($"a left-out config object is required ({outcome.Config})", outcome.Config == "Generate needs --config.");
+                })
+                .SoBeHappy()
+                .UnlessItFailed();
+        }
+
+        private static string Refusal(string methodName, params string[] options)
+        {
+            try
+            {
+                Bind(methodName, options);
+                return "bound";
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ex.Message;
+            }
+        }
+
         private static object?[] Bind(string methodName, params string[] options)
         {
             string[] arguments = new string[] { "menu", "command" }.Concat(options).ToArray();
@@ -105,22 +137,34 @@ namespace Bam
         {
         }
 
+        public enum Shade
+        {
+            Light,
+            Dark
+        }
+
         public sealed class Commands
         {
-            public void Call(string tool, string args, string server)
+            public void Call(string tool, string? args, string? server)
             {
             }
 
-            public void Tools(string server)
+            public void Tools(string? server)
             {
             }
 
-            public void Typed(int count, bool force, int? limit, string scope = "mcp:read")
+            public void Typed(int count, bool force, int? limit, string scope = "mcp:read", Shade? shade = Shade.Dark)
+            {
+            }
+
+            public void Generate(OptionsScenario config)
             {
             }
         }
 
         private sealed record ParsedOutcome(int Count, string? Tool, string? Server, string? Args, string? Depth, string? Verbose, string? Last);
+
+        private sealed record RequiredOutcome(string Tool, string Count, string Config);
 
         private sealed record BindOutcome(object?[] Reordered, object?[] None, object?[] Defaults, object?[] Flags);
     }
