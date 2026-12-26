@@ -29,6 +29,18 @@
         string[] Keys { get; }
 
         /// <summary>
+        /// Gets the words after the command name that are neither an option nor an option's value, such as a value
+        /// whose <c>--name</c> was forgotten.  A command shouldn't run past them (bam.command#12).
+        /// </summary>
+        string[] Strays => Array.Empty<string>();
+
+        /// <summary>Gets the option names given with no value after them; each reads <c>True</c>.</summary>
+        string[] Flags => Array.Empty<string>();
+
+        /// <summary>Gets the option names given more than once (case-insensitive); the last value is kept.</summary>
+        string[] Repeated => Array.Empty<string>();
+
+        /// <summary>
         /// Gets the number of parsed key-value argument pairs.
         /// </summary>
         int Length { get; }
