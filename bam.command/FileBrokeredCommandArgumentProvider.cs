@@ -166,8 +166,7 @@ namespace Bam.Command
             }
             catch (Exception ex) when (ex is FormatException || ex is OverflowException || ex is ArgumentException)
             {
-                // Not wrapped: MenuCommandRunner reports the innermost exception, which would drop the option's name.
-                throw new InvalidOperationException($"{methodInfo.Name}: --{parameter.Name} \"{Printable(value)}\" isn't a {type.Name}: {ex.Message}");
+                throw new InvalidOperationException($"{methodInfo.Name}: --{parameter.Name} \"{Printable(value)}\" isn't a {type.Name}: {ex.Message}", ex);
             }
 
             return GetMethodArgument(parsed, key, parameter);
@@ -280,8 +279,17 @@ namespace Bam.Command
         private object? GetMethodArgument(IParsedCommandArguments parsedCommandArguments, string key, ParameterInfo parameter)
         {
             FileInfo file = this.GetFile(parameter, parsedCommandArguments[key]);
-            object? arg = this.DeserializeFileContent(file, parameter.ParameterType);
-            return arg;
+            try
+            {
+                return this.DeserializeFileContent(file, parameter.ParameterType);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A deserializer's own message can be as bare as "Exception during deserialization", with the reason inside;
+                // name the option and the file, and carry the reason along.
+                string reason = ex.InnerException is null ? ex.Message : $"{ex.Message}: {ex.GetBaseException().Message}";
+                throw new InvalidOperationException($"--{parameter.Name} {Printable(file.FullName)} couldn't be read as a {parameter.ParameterType.Name}: {Printable(reason)}", ex);
+            }
         }
     }
 }

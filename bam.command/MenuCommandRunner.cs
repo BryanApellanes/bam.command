@@ -104,7 +104,7 @@ namespace Bam.Command
         /// </summary>
         /// <param name="exception">The exception caught while running the command.</param>
         /// <returns>The exception to report.</returns>
-        internal static Exception CommandException(Exception exception)
+        private static Exception CommandException(Exception exception)
         {
             Exception reported = exception;
             while (true)
