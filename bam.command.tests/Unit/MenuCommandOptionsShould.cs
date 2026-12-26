@@ -185,6 +185,30 @@ namespace Bam
                 .UnlessItFailed();
         }
 
+        [UnitTest]
+        public void ReportTheCommandsOwnExceptionNotItsCause()
+        {
+            When.A<OptionsScenario>("reports the exception a command threw, not the cause it wrapped (bam.command#15)", (scenario) =>
+                {
+                    Dictionary<string, string> results = new Dictionary<string, string>
+                    {
+                        ["wrapped"] = RunMessage(nameof(Commands.Fails), "--kind=wrapped"),
+                        ["aggregate"] = RunMessage(nameof(Commands.Fails), "--kind=aggregate"),
+                        ["plain"] = RunMessage(nameof(Commands.Fails), "--kind=plain")
+                    };
+                    return new MalformedOutcome(results);
+                })
+                .TheTest
+                .ShouldPass<MalformedOutcome>((because, outcome) =>
+                {
+                    because.ItsTrue($"an exception wrapping a cause is reported by its own message ({outcome.Results["wrapped"]})", outcome.Results["wrapped"] == "Couldn't reach the server.");
+                    because.ItsTrue($"a single-item AggregateException is unwrapped ({outcome.Results["aggregate"]})", outcome.Results["aggregate"] == "only one");
+                    because.ItsTrue($"the reflection wrapper is removed ({outcome.Results["plain"]})", outcome.Results["plain"] == "plain");
+                })
+                .SoBeHappy()
+                .UnlessItFailed();
+        }
+
         private static string RunMessage(string methodName, params string[] options)
         {
             string[] arguments = new string[] { "menu", "command" }.Concat(options).ToArray();
@@ -251,6 +275,16 @@ namespace Bam
             }
 
             public static string Last { get; private set; } = string.Empty;
+
+            public void Fails(string kind)
+            {
+                throw kind switch
+                {
+                    "wrapped" => new IOException("Couldn't reach the server.", new HttpRequestException("Received an invalid status line: 'HTTP/9 \u001b]0;owned\u0007 bad'.")),
+                    "aggregate" => new AggregateException(new InvalidOperationException("only one")),
+                    _ => new InvalidOperationException("plain")
+                };
+            }
 
             public void Switches(bool? on, double? amount)
             {
