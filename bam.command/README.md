@@ -8,7 +8,7 @@ bam.command provides a brokered command execution model where command-line argum
 
 The framework defines two concrete command types. `MenuCommand` wraps an `IMenuItem` from the bam.shell menu system, and `MenuCommandRunner` executes it by resolving the declaring type via DI, gathering method arguments from an `IBrokeredCommandArgumentProvider`, and invoking the method reflectively. `ProcessCommand` wraps an external executable path, and `ProcessCommandRunner` executes it as a child process via bam.console's `string.Run()` extension method. Command arguments can be provided from files via `JsonFileBrokeredCommandArgumentProvider`, `YamlFileBrokeredCommandArgumentProvider`, or `SerializedFileBrokeredCommandArgumentProvider`.
 
-`BamCommandContext` provides a default service registry and a `Main` method for running command-based applications. The `ParsedCommandArguments` class parses positional arguments (context name at index 0, command name at index 1) and `--key value` / `-key value` named arguments from index 2 onward.
+`BamCommandContext` provides a default service registry and a `Main` method for running command-based applications. The `ParsedCommandArguments` class parses positional arguments (context name at index 0, command name at index 1) and named arguments from index 2 onward: `--key value`, `--key=value`, `-key value` or `-key=value`; a name with no value after it is a flag. Words that are neither, and repeated names, are recorded so a command can refuse them. `FileBrokeredCommandArgumentProvider` binds options to parameters by name and refuses unknown, repeated, valueless (for non-`bool` parameters), stray and missing required options (bam.command#12).
 
 ## Key Classes
 
@@ -30,7 +30,7 @@ The framework defines two concrete command types. `MenuCommand` wraps an `IMenuI
 | `ProcessCommandContextResolver` | Resolves process command contexts. |
 | `ProcessCommandInitializer` | Initializes process commands (stub -- not yet implemented). |
 | `BamCommandContext` | Singleton application context for command-based applications. Provides default service registry and `Main` entry point. |
-| `ParsedCommandArguments` | Parses positional + named arguments: `ContextName` (index 0), `CommandName` (index 1), `--key value` pairs (index 2+). |
+| `ParsedCommandArguments` | Parses positional + named arguments: `ContextName` (index 0), `CommandName` (index 1), `--key value` / `--key=value` options (index 2+), plus `Strays`, `Flags` and `Repeated`. |
 | `CommandArgumentParser` | `ICommandArgumentParser` implementation for parsing command arguments. |
 | `CommandContextResolver` | Base implementation of `IBrokeredCommandContextResolver`. |
 | `JsonFileBrokeredCommandArgumentProvider` | Provides command arguments from a JSON file. |

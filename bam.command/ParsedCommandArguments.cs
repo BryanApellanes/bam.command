@@ -16,7 +16,7 @@
         public ParsedCommandArguments(string[] arguments)
         {
             this.OriginalStrings = arguments;
-            this._arguments = new Dictionary<string, string>();
+            this._arguments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             this.ReadArguments();
         }
 
@@ -98,6 +98,35 @@
         /// </summary>
         /// <param name="argumentToLookFor">The argument name to search for.</param>
         /// <returns>True if the argument is present; otherwise false.</returns>
+        private readonly List<string> _strays = new List<string>();
+        private readonly List<string> _flags = new List<string>();
+        private readonly List<string> _repeated = new List<string>();
+
+        /// <inheritdoc />
+        public string[] Strays => _strays.ToArray();
+
+        /// <inheritdoc />
+        public string[] Flags => _flags.ToArray();
+
+        /// <inheritdoc />
+        public string[] Repeated => _repeated.ToArray();
+
+        private void Set(string key, string value, bool flag)
+        {
+            if (this._arguments.ContainsKey(key) && !_repeated.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                _repeated.Add(key);
+            }
+
+            _flags.RemoveAll(name => string.Equals(name, key, StringComparison.OrdinalIgnoreCase));
+            if (flag)
+            {
+                _flags.Add(key);
+            }
+
+            this._arguments[key] = value;
+        }
+
         public bool Contains(string argumentToLookFor)
         {
             return _arguments.ContainsKey(argumentToLookFor);
@@ -126,27 +155,29 @@
                     key = arg.Substring(ShortArgumentPrefix.Length);
                 }
 
-                if (string.IsNullOrEmpty(key))
+                if (string.IsNullOrEmpty(key) || !IsName(arg))
                 {
+                    // Not an option and not an option's value: a word whose --name was forgotten.
+                    _strays.Add(arg);
                     continue;
                 }
 
                 int equals = key.IndexOf('=');
                 if (equals > 0)
                 {
-                    this._arguments[key.Substring(0, equals)] = key.Substring(equals + 1);
+                    Set(key.Substring(0, equals), key.Substring(equals + 1), false);
                     continue;
                 }
 
                 int valIndex = i + 1;
                 if (valIndex < this.OriginalStrings.Length && !IsName(this.OriginalStrings[valIndex]))
                 {
-                    this._arguments[key] = this.OriginalStrings[valIndex];
+                    Set(key, this.OriginalStrings[valIndex], false);
                     i++;
                 }
                 else
                 {
-                    this._arguments[key] = "True";
+                    Set(key, "True", true);
                 }
             }
         }

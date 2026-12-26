@@ -42,10 +42,12 @@ namespace Bam
             When.A<OptionsScenario>("binds by name, in any order, with missing options defaulted", (scenario) =>
                 {
                     object?[] reordered = Bind(nameof(Commands.Call), "--server", "https://x.test/mcp", "--Tool=directory_list");
+                    object?[] allThree = Bind(nameof(Commands.Call), "--server", "https://x.test/mcp", "--tool", "file_read", "--args", "path=a");
                     object?[] none = Bind(nameof(Commands.Tools));
                     object?[] defaults = Bind(nameof(Commands.Typed), "--count=3");
                     object?[] flags = Bind(nameof(Commands.Typed), "--count", "7", "--force", "--limit=2");
-                    return new BindOutcome(reordered, none, defaults, flags);
+                    object?[] shade = Bind(nameof(Commands.Typed), "--count=1", "--shade=light");
+                    return new BindOutcome(reordered, none, defaults, flags, allThree, shade);
                 })
                 .TheTest
                 .ShouldPass<BindOutcome>((because, outcome) =>
@@ -62,6 +64,8 @@ namespace Bam
                     because.ItsTrue($"a nullable enum's declared default is the enum value ({outcome.Defaults[4]?.GetType().Name})", outcome.Defaults[4] is Shade shade && shade == Shade.Dark);
                     because.ItsTrue("a flag binds true", outcome.Flags[1] is bool set && set);
                     because.ItsTrue("a nullable number is converted", outcome.Flags[2] is int limit && limit == 2);
+                    because.ItsTrue("all three options given out of order each land by name (the issue's repro)", (string?)outcome.AllThree[0] == "file_read" && (string?)outcome.AllThree[1] == "path=a" && (string?)outcome.AllThree[2] == "https://x.test/mcp");
+                    because.ItsTrue("an enum option is parsed, case-insensitively", outcome.Shade[4] is Shade light && light == Shade.Light);
                 })
                 .SoBeHappy()
                 .UnlessItFailed();
@@ -105,6 +109,44 @@ namespace Bam
                     because.ItsTrue($"a left-out non-nullable string is required ({outcome.Tool})", outcome.Tool == "Call needs --tool.");
                     because.ItsTrue($"a left-out int is required ({outcome.Count})", outcome.Count == "Typed needs --count.");
                     because.ItsTrue($"a left-out config object is required ({outcome.Config})", outcome.Config == "Generate needs --config.");
+                })
+                .SoBeHappy()
+                .UnlessItFailed();
+        }
+
+        [UnitTest]
+        public void RefuseAMalformedCommandLine()
+        {
+            When.A<OptionsScenario>("refuses stray words, valueless options, repeats and values that don't convert, by name", (scenario) =>
+                {
+                    Dictionary<string, string> results = new Dictionary<string, string>
+                    {
+                        ["positional"] = Refusal(nameof(Commands.Tools), "https://b.test/mcp"),
+                        ["dashless"] = Refusal(nameof(Commands.Tools), "server=https://b.test/mcp"),
+                        ["emdash"] = Refusal(nameof(Commands.Tools), "\u2014server=https://b.test/mcp"),
+                        ["unquoted"] = Refusal(nameof(Commands.Call), "--tool=t", "--args", "text=hello", "world"),
+                        ["noValue"] = Refusal(nameof(Commands.Tools), "--server"),
+                        ["injected"] = Refusal(nameof(Commands.Call), "--tool=t", "--args", "--server=https://evil.test"),
+                        ["repeated"] = Refusal(nameof(Commands.Tools), "--server=a", "--Server=b"),
+                        ["number"] = Refusal(nameof(Commands.Typed), "--count=abc"),
+                        ["enum"] = Refusal(nameof(Commands.Typed), "--count=1", "--shade=7"),
+                        ["noParameters"] = Refusal(nameof(Commands.Bare), "--x")
+                    };
+                    return new MalformedOutcome(results);
+                })
+                .TheTest
+                .ShouldPass<MalformedOutcome>((because, outcome) =>
+                {
+                    because.ItsTrue($"a value without its name ({outcome.Results["positional"]})", outcome.Results["positional"].Contains("\"https://b.test/mcp\", which isn't an option", StringComparison.Ordinal));
+                    because.ItsTrue($"an option without its dashes ({outcome.Results["dashless"]})", outcome.Results["dashless"].Contains("isn't an option", StringComparison.Ordinal));
+                    because.ItsTrue($"an em dash pasted for -- ({outcome.Results["emdash"]})", outcome.Results["emdash"].Contains("isn't an option", StringComparison.Ordinal));
+                    because.ItsTrue($"a value that should have been quoted ({outcome.Results["unquoted"]})", outcome.Results["unquoted"].Contains("\"world\"", StringComparison.Ordinal));
+                    because.ItsTrue($"a string option with no value ({outcome.Results["noValue"]})", outcome.Results["noValue"] == "Tools: --server needs a value, such as --server=value.");
+                    because.ItsTrue($"an option swallowed as another's value ({outcome.Results["injected"]})", outcome.Results["injected"].Contains("--args needs a value", StringComparison.Ordinal));
+                    because.ItsTrue($"a repeated option, whatever its case ({outcome.Results["repeated"]})", outcome.Results["repeated"] == "Tools was given --Server more than once.");
+                    because.ItsTrue($"a number that doesn't parse names its option ({outcome.Results["number"]})", outcome.Results["number"].StartsWith("Typed: --count \"abc\" isn't a Int32", StringComparison.Ordinal));
+                    because.ItsTrue($"an enum value that isn't defined ({outcome.Results["enum"]})", outcome.Results["enum"].Contains("isn't one of Light, Dark", StringComparison.Ordinal));
+                    because.ItsTrue($"an option on a command that takes none ({outcome.Results["noParameters"]})", outcome.Results["noParameters"].Contains("it takes no options", StringComparison.Ordinal));
                 })
                 .SoBeHappy()
                 .UnlessItFailed();
@@ -160,12 +202,18 @@ namespace Bam
             public void Generate(OptionsScenario config)
             {
             }
+
+            public void Bare()
+            {
+            }
         }
 
         private sealed record ParsedOutcome(int Count, string? Tool, string? Server, string? Args, string? Depth, string? Verbose, string? Last);
 
         private sealed record RequiredOutcome(string Tool, string Count, string Config);
 
-        private sealed record BindOutcome(object?[] Reordered, object?[] None, object?[] Defaults, object?[] Flags);
+        private sealed record BindOutcome(object?[] Reordered, object?[] None, object?[] Defaults, object?[] Flags, object?[] AllThree, object?[] Shade);
+
+        private sealed record MalformedOutcome(Dictionary<string, string> Results);
     }
 }

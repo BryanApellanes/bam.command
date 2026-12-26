@@ -55,6 +55,12 @@ namespace Bam.Command
             IParsedCommandArguments parsedCommandArguments = CommandArgumentParser.ParseCommandArguments(arguments);
             ParameterInfo[] parameters = methodInfo.GetParameters();
             string[] givenKeys = parsedCommandArguments?.Keys ?? Array.Empty<string>();
+            string[] strays = parsedCommandArguments?.Strays ?? Array.Empty<string>();
+            if (strays.Length > 0)
+            {
+                throw new InvalidOperationException($"{methodInfo.Name} was given {string.Join(" ", strays.Select(word => "\"" + Printable(word) + "\""))}, which isn't an option. Name each value, such as --name=value.");
+            }
+
             string[] unknown = givenKeys
                 .Where(key => !parameters.Any(parameter => string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase)))
                 .ToArray();
@@ -62,6 +68,23 @@ namespace Bam.Command
             {
                 string expected = parameters.Length == 0 ? "it takes no options" : "it takes " + string.Join(", ", parameters.Select(parameter => "--" + parameter.Name));
                 throw new InvalidOperationException($"{methodInfo.Name} has no option {string.Join(", ", unknown.Select(key => "--" + key))}; {expected}.");
+            }
+
+            string[] repeated = parsedCommandArguments?.Repeated ?? Array.Empty<string>();
+            if (repeated.Length > 0)
+            {
+                throw new InvalidOperationException($"{methodInfo.Name} was given {string.Join(", ", repeated.Select(key => "--" + key))} more than once.");
+            }
+
+            string[] flags = parsedCommandArguments?.Flags ?? Array.Empty<string>();
+            string[] needValues = parameters
+                .Where(parameter => parameter.ParameterType != typeof(bool) && parameter.ParameterType != typeof(bool?)
+                    && flags.Any(flag => string.Equals(flag, parameter.Name, StringComparison.OrdinalIgnoreCase)))
+                .Select(parameter => "--" + parameter.Name)
+                .ToArray();
+            if (needValues.Length > 0)
+            {
+                throw new InvalidOperationException($"{methodInfo.Name}: {string.Join(", ", needValues)} {(needValues.Length == 1 ? "needs a value" : "need values")}, such as {needValues[0]}=value.");
             }
 
             object?[] results = new object?[parameters.Length];
@@ -81,21 +104,9 @@ namespace Bam.Command
                         required.Add("--" + parameter.Name);
                     }
                 }
-                else if ((Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType).IsNumberType())
-                {
-                    results[index] = Convert.ChangeType(parsedCommandArguments[key], Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType, System.Globalization.CultureInfo.InvariantCulture);
-                }
-                else if (parameter.ParameterType == typeof(string))
-                {
-                    results[index] = parsedCommandArguments[key];
-                }
-                else if (parameter.ParameterType == typeof(bool) || parameter.ParameterType == typeof(bool?))
-                {
-                    results[index] = bool.Parse(parsedCommandArguments[key]);
-                }
                 else
                 {
-                    results[index] = GetMethodArgument(parsedCommandArguments, key, parameter);
+                    results[index] = Convert(methodInfo, parameter, parsedCommandArguments, key);
                 }
             }
 
@@ -105,6 +116,51 @@ namespace Bam.Command
             }
 
             return results;
+        }
+
+        private object? Convert(MethodInfo methodInfo, ParameterInfo parameter, IParsedCommandArguments parsed, string key)
+        {
+            Type type = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
+            string value = parsed[key];
+            try
+            {
+                if (type.IsNumberType())
+                {
+                    return System.Convert.ChangeType(value, type, System.Globalization.CultureInfo.InvariantCulture);
+                }
+
+                if (type == typeof(string))
+                {
+                    return value;
+                }
+
+                if (type == typeof(bool))
+                {
+                    return bool.Parse(value);
+                }
+
+                if (type.IsEnum)
+                {
+                    object parsedEnum = Enum.Parse(type, value, true);
+                    if (!Enum.IsDefined(type, parsedEnum))
+                    {
+                        throw new FormatException($"it isn't one of {string.Join(", ", Enum.GetNames(type))}");
+                    }
+
+                    return parsedEnum;
+                }
+            }
+            catch (Exception ex) when (ex is FormatException || ex is OverflowException || ex is ArgumentException)
+            {
+                throw new InvalidOperationException($"{methodInfo.Name}: --{parameter.Name} \"{Printable(value)}\" isn't a {type.Name}: {ex.Message}", ex);
+            }
+
+            return GetMethodArgument(parsed, key, parameter);
+        }
+
+        private static string Printable(string text)
+        {
+            return new string(text.Where(c => !char.IsControl(c)).Take(200).ToArray());
         }
 
         // A left-out option is optional only when the signature says so: a declared default, a nullable type
