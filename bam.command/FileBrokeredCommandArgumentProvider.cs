@@ -124,6 +124,20 @@ namespace Bam.Command
             string value = parsed[key];
             try
             {
+                if (type == typeof(float) || type == typeof(double) || type == typeof(decimal))
+                {
+                    // No thousands separators: --amount=1,5 is refused, not read as 15.
+                    System.Globalization.NumberStyles styles = System.Globalization.NumberStyles.Float;
+                    System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+                    if (type == typeof(decimal))
+                    {
+                        return decimal.Parse(value, styles, invariant);
+                    }
+
+                    double number = double.Parse(value, styles, invariant);
+                    return type == typeof(float) ? (object)(float)number : number;
+                }
+
                 if (type.IsNumberType())
                 {
                     return System.Convert.ChangeType(value, type, System.Globalization.CultureInfo.InvariantCulture);
@@ -144,7 +158,7 @@ namespace Bam.Command
                     object parsedEnum = Enum.Parse(type, value, true);
                     if (!Enum.IsDefined(type, parsedEnum))
                     {
-                        throw new FormatException($"it isn't one of {string.Join(", ", Enum.GetNames(type))}");
+                        throw new FormatException($"it must be one of {string.Join(", ", Enum.GetNames(type))}");
                     }
 
                     return parsedEnum;
@@ -152,7 +166,8 @@ namespace Bam.Command
             }
             catch (Exception ex) when (ex is FormatException || ex is OverflowException || ex is ArgumentException)
             {
-                throw new InvalidOperationException($"{methodInfo.Name}: --{parameter.Name} \"{Printable(value)}\" isn't a {type.Name}: {ex.Message}", ex);
+                // Not wrapped: MenuCommandRunner reports the innermost exception, which would drop the option's name.
+                throw new InvalidOperationException($"{methodInfo.Name}: --{parameter.Name} \"{Printable(value)}\" isn't a {type.Name}: {ex.Message}");
             }
 
             return GetMethodArgument(parsed, key, parameter);

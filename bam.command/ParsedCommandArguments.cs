@@ -93,11 +93,6 @@
             private set;
         }
 
-        /// <summary>
-        /// Determines whether the specified argument name is present in the parsed arguments.
-        /// </summary>
-        /// <param name="argumentToLookFor">The argument name to search for.</param>
-        /// <returns>True if the argument is present; otherwise false.</returns>
         private readonly List<string> _strays = new List<string>();
         private readonly List<string> _flags = new List<string>();
         private readonly List<string> _repeated = new List<string>();
@@ -127,6 +122,11 @@
             this._arguments[key] = value;
         }
 
+        /// <summary>
+        /// Determines whether the specified argument name is present in the parsed arguments.
+        /// </summary>
+        /// <param name="argumentToLookFor">The argument name to search for.</param>
+        /// <returns>True if the argument is present; otherwise false.</returns>
         public bool Contains(string argumentToLookFor)
         {
             return _arguments.ContainsKey(argumentToLookFor);

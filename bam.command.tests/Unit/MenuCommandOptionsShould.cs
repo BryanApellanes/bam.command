@@ -1,5 +1,6 @@
 using System.Reflection;
 using Bam.Command;
+using Bam.Shell;
 using Bam.DependencyInjection;
 using Bam.Test;
 
@@ -145,11 +146,53 @@ namespace Bam
                     because.ItsTrue($"an option swallowed as another's value ({outcome.Results["injected"]})", outcome.Results["injected"].Contains("--args needs a value", StringComparison.Ordinal));
                     because.ItsTrue($"a repeated option, whatever its case ({outcome.Results["repeated"]})", outcome.Results["repeated"] == "Tools was given --Server more than once.");
                     because.ItsTrue($"a number that doesn't parse names its option ({outcome.Results["number"]})", outcome.Results["number"].StartsWith("Typed: --count \"abc\" isn't a Int32", StringComparison.Ordinal));
-                    because.ItsTrue($"an enum value that isn't defined ({outcome.Results["enum"]})", outcome.Results["enum"].Contains("isn't one of Light, Dark", StringComparison.Ordinal));
+                    because.ItsTrue($"an enum value that isn't defined ({outcome.Results["enum"]})", outcome.Results["enum"].Contains("it must be one of Light, Dark", StringComparison.Ordinal));
                     because.ItsTrue($"an option on a command that takes none ({outcome.Results["noParameters"]})", outcome.Results["noParameters"].Contains("it takes no options", StringComparison.Ordinal));
                 })
                 .SoBeHappy()
                 .UnlessItFailed();
+        }
+
+        [UnitTest]
+        public void ReportTheOptionThroughTheMenuCommandRunner()
+        {
+            When.A<OptionsScenario>("reports refusals naming the option through MenuCommandRunner, the path bam takes", (scenario) =>
+                {
+                    Dictionary<string, string> results = new Dictionary<string, string>
+                    {
+                        ["number"] = RunMessage(nameof(Commands.Typed), "--count=abc"),
+                        ["bool"] = RunMessage(nameof(Commands.Typed), "--count=1", "--force", "oops"),
+                        ["enum"] = RunMessage(nameof(Commands.Typed), "--count=1", "--shade=7"),
+                        ["decimalComma"] = RunMessage(nameof(Commands.Switches), "--amount=1,5"),
+                        ["missing"] = RunMessage(nameof(Commands.Call)),
+                        ["nullableFlag"] = RunMessage(nameof(Commands.Switches), "--on"),
+                        ["amount"] = RunMessage(nameof(Commands.Switches), "--amount=1.5")
+                    };
+                    return new MalformedOutcome(results);
+                })
+                .TheTest
+                .ShouldPass<MalformedOutcome>((because, outcome) =>
+                {
+                    because.ItsTrue($"a number that doesn't parse names its option ({outcome.Results["number"]})", outcome.Results["number"].StartsWith("Typed: --count \"abc\" isn't a Int32", StringComparison.Ordinal));
+                    because.ItsTrue($"a bool given a word that isn't true or false names its option ({outcome.Results["bool"]})", outcome.Results["bool"].StartsWith("Typed: --force \"oops\" isn't a Boolean", StringComparison.Ordinal));
+                    because.ItsTrue($"an undefined enum value names the option and the choices ({outcome.Results["enum"]})", outcome.Results["enum"].Contains("--shade \"7\" isn't a Shade: it must be one of Light, Dark", StringComparison.Ordinal));
+                    because.ItsTrue($"a thousands separator is refused, not read as 15 ({outcome.Results["decimalComma"]})", outcome.Results["decimalComma"].Contains("--amount \"1,5\" isn't a Double", StringComparison.Ordinal));
+                    because.ItsTrue($"a missing required option is named ({outcome.Results["missing"]})", outcome.Results["missing"] == "Call needs --tool.");
+                    because.ItsTrue($"a valueless bool? binds true ({outcome.Results["nullableFlag"]})", outcome.Results["nullableFlag"] == "ran on=True amount=");
+                    because.ItsTrue($"a decimal point parses ({outcome.Results["amount"]})", outcome.Results["amount"] == "ran on= amount=1.5");
+                })
+                .SoBeHappy()
+                .UnlessItFailed();
+        }
+
+        private static string RunMessage(string methodName, params string[] options)
+        {
+            string[] arguments = new string[] { "menu", "command" }.Concat(options).ToArray();
+            MethodInfo method = typeof(Commands).GetMethod(methodName)!;
+            JsonFileBrokeredCommandArgumentProvider provider = new JsonFileBrokeredCommandArgumentProvider(new CommandArgumentParser(), Path.GetTempPath());
+            MenuCommandRunner runner = new MenuCommandRunner(new ServiceRegistry(), provider);
+            IBrokeredCommandRunResult result = runner.Run(new MenuCommand(new MenuItem(new Commands(), method, typeof(Attribute))), arguments);
+            return result.Success ? "ran " + Commands.Last : result.Message;
         }
 
         private static string Refusal(string methodName, params string[] options)
@@ -205,6 +248,13 @@ namespace Bam
 
             public void Bare()
             {
+            }
+
+            public static string Last { get; private set; } = string.Empty;
+
+            public void Switches(bool? on, double? amount)
+            {
+                Last = $"on={on} amount={amount?.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
             }
         }
 
