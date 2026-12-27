@@ -10,6 +10,8 @@ Commands are represented as `IBrokeredCommand`/`BrokeredCommand`, resolved by an
 
 Argument parsing is handled by `CommandArgumentParser`/`ICommandArgumentParser` and `ParsedCommandArguments`, with pluggable argument *providers* for loading arguments from a file: `JsonFileBrokeredCommandArgumentProvider`, `YamlFileBrokeredCommandArgumentProvider`, and `SerializedFileBrokeredCommandArgumentProvider`.
 
+A menu command named with a hyphen can also be typed as two words: `bam desk key create` runs the menu `desk`'s command `key-create` (bam.command#19). The two-word match wins over a one-word command named by the second word alone, since that command could only have refused the third word as a stray value. An option (anything starting with `-`) is never read as the second word, and the hyphenated spelling keeps working.
+
 ## Key Classes
 
 | Class / Interface | Description |
