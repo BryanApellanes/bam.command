@@ -80,6 +80,10 @@
         /// <summary>
         /// Resolves the command selector from the given arguments. Returns the second argument if two or more
         /// are provided, the first argument if only one is provided, or the default command name if no arguments are given.
+        /// When the second and third arguments, joined by a hyphen, name a command, and the third isn't an option, that
+        /// command is returned: <c>bam desk key create</c> selects <c>key-create</c> (bam.command#19). The two-word match
+        /// wins over a one-word command named by the second argument alone, which could only have refused the third word
+        /// as a stray value.
         /// </summary>
         /// <param name="arguments">The command-line arguments to resolve from.</param>
         /// <returns>The resolved command selector string.</returns>
@@ -98,11 +102,40 @@
                 }
                 throw new InvalidOperationException("No arguments specified and no commands found");
             }
+            string? joined = JoinedCommandName(arguments);
+            if (joined != null)
+            {
+                return joined;
+            }
             if(arguments.Length >= 2)
             {
                 return arguments[1];
             }
             return arguments[0];
+        }
+
+        /// <summary>
+        /// Gets the hyphenated name the second and third arguments make, such as <c>key-create</c> for
+        /// <c>desk key create</c>, when a command of that name exists and the third argument isn't an option.
+        /// </summary>
+        /// <param name="arguments">The command-line arguments.</param>
+        /// <returns>The command name, or null when the arguments don't name a two-word command.</returns>
+        protected string? JoinedCommandName(string[] arguments)
+        {
+            if (arguments == null || arguments.Length < 3 || this.Commands == null)
+            {
+                return null;
+            }
+
+            string first = arguments[1];
+            string second = arguments[2];
+            if (string.IsNullOrEmpty(first) || string.IsNullOrEmpty(second) || first.StartsWith('-') || second.StartsWith('-'))
+            {
+                return null;
+            }
+
+            string joined = first + "-" + second;
+            return this.Commands.ContainsKey(joined) ? joined : null;
         }
 
         /// <summary>
@@ -117,7 +150,12 @@
             Bam.IBrokeredCommand? command = this.GetCommand(commandName);
             if (command != null)
             {
-                IBrokeredCommandRunResult? result = this.CommandRunner.Run(command, arguments);
+                // A two-word command reaches the runner as one word, so the option parser, which reads from the third
+                // argument on, doesn't see the second word as a stray value.
+                string[] runArguments = string.Equals(commandName, JoinedCommandName(arguments), StringComparison.Ordinal)
+                    ? new string[] { arguments[0], commandName }.Concat(arguments.Skip(3)).ToArray()
+                    : arguments;
+                IBrokeredCommandRunResult? result = this.CommandRunner.Run(command, runArguments);
                 return new BrokeredCommand(broker, this, command, result);
             }
 
